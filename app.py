@@ -1715,6 +1715,7 @@ def proxy_vavoo():
         }), 500
 
 @app.route('/proxy/m3u')
+@app.route('/proxy/m3u.m3u8')
 def proxy_m3u():
     """Proxy per file M3U e M3U8 con supporto DaddyLive 2025, caching intelligente e pre-buffering"""
     m3u_url = request.args.get('url', '').strip()
