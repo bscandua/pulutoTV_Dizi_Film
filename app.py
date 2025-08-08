@@ -1717,10 +1717,67 @@ def proxy_vavoo():
 @app.route('/proxy/m3u')
 @app.route('/proxy/m3u.m3u8')
 def proxy_m3u():
-    """Proxy per file M3U e M3U8 con supporto DaddyLive 2025, caching intelligente e pre-buffering"""
-    m3u_url = request.args.get('url', '').strip()
-    if not m3u_url:
-        return "Errore: Parametro 'url' mancante", 400
+    url = request.args.get('url')
+    if not url:
+        return "URL parametresi eksik.", 400
+    
+    try:
+        # Vavoo linkini çözümle
+        if "vavoo.to" in url:
+            resolved_url = RESOLVED_LINKS_CACHE.get(url)
+            if resolved_url is None:
+                resolved_url = vavoo_resolver.resolve_vavoo_link(url)
+                if resolved_url:
+                    RESOLVED_LINKS_CACHE[url] = resolved_url
+                else:
+                    return f"Vavoo linki çözümlenemedi: {url}", 500
+            url = resolved_url
+            app.logger.info(f"Vavoo linki çözümlendi: {resolved_url}")
+            
+            # Eklenen kısım: Eğer çözümlenen URL .m3u8 ile bitmiyorsa ekle
+            if not url.endswith('.m3u8'):
+                url = f"{url}.m3u8"
+                app.logger.info(f"Vavoo linkine .m3u8 eklendi: {url}")
+                
+        # M3U veya M3U8 URL'si ise
+        if url.endswith(('.m3u', '.m3u8')):
+            app.logger.info(f"Proxying M3U/M3U8 playlist from: {url}")
+            
+            def generate():
+                try:
+                    base_url = f"{request.scheme}://{request.host}"
+                    api_password = request.args.get('api_password')
+                    for line in download_m3u_playlist_streaming(url):
+                        # Gelen satırları yeniden yaz, ancak bu rotada headers'ı destekleme
+                        # Sadece linkleri proxy'ye yönlendir
+                        line_stripped = line.strip()
+                        if line_stripped and not line_stripped.startswith('#') and \
+                           ('http://' in line_stripped or 'https://' in line_stripped):
+                            yield f"{base_url}/proxy/m3u?url={line_stripped}" + '\n'
+                        else:
+                            yield line
+                except Exception as e:
+                    app.logger.error(f"Error during streaming M3U playlist: {e}")
+                    
+            return Response(generate(), mimetype="application/vnd.apple.mpegurl")
+        
+        # Diğer doğrudan yayın linkleri için
+        app.logger.info(f"Proxying direct stream from: {url}")
+        
+        req_headers = {k: v for k, v in request.headers.items() if k.lower() not in ['host', 'connection', 'accept-encoding']}
+        
+        def generate_direct():
+            try:
+                response = proxy_request(url, req_headers)[0]
+                return response.iter_content(chunk_size=4096)
+            except Exception as e:
+                app.logger.error(f"Error during direct streaming from {url}: {e}")
+                
+        return Response(generate_direct(), content_type=request.mimetype)
+
+    except Exception as e:
+        app.logger.error(f"General error in proxy_m3u route: {e}")
+        return f"Hata: {str(e)}", 500
 
     cache_key_headers = "&".join(sorted([f"{k}={v}" for k, v in request.args.items() if k.lower().startswith("h_")]))
     cache_key = f"{m3u_url}|{cache_key_headers}"
