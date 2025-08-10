@@ -110,12 +110,64 @@ class VavooResolver:
         except Exception as e:
             return None
 
-    def resolve_vavoo_link(self, link, verbose=False):
+def resolve_vavoo_link(self, link, verbose=False):
         """
         Risolve un link Vavoo usando solo il metodo principale (streammode=1)
+        AGGIORNATO: con logica di retry per gestire errori temporanei.
         """
         if not "vavoo.to" in link:
             return None
+            
+        signature = self.getAuthSignature()
+        if not signature:
+            return None
+            
+        headers = {
+            "user-agent": "MediaHubMX/2",
+            "accept": "application/json",
+            "mediahubmx-signature": signature
+        }
+        data = {
+            "language": "de",
+            "region": "AT", 
+            "url": link,
+            "clientVersion": "3.0.2"
+        }
+        
+        # --- YENİ TEKRAR DENEME MANTIĞI ---
+        max_retries = 3  # Toplamda 3 kez deneyecek
+        for attempt in range(max_retries):
+            try:
+                app.logger.info(f"Vavoo link çözümleme denemesi {attempt + 1}/{max_retries} - URL: {link}")
+                
+                resp = self.session.post("https://vavoo.to/mediahubmx-resolve.json", json=data, headers=headers, timeout=20)
+                resp.raise_for_status()  # HTTP hatası varsa (örn: 502, 503) exception fırlatır.
+                
+                result = resp.json()
+                resolved_url = None
+                if isinstance(result, list) and result and result[0].get("url"):
+                    resolved_url = result[0]["url"]
+                elif isinstance(result, dict) and result.get("url"):
+                    resolved_url = result["url"]
+                
+                if resolved_url:
+                    app.logger.info(f"Başarılı: Link {attempt + 1}. denemede çözüldü.")
+                    return resolved_url  # Başarılı olursa döngüden çık ve sonucu döndür.
+                else:
+                    # Cevap geldi ama içinde URL yoksa, tekrar denemeye gerek yok.
+                    app.logger.warning("Vavoo'dan cevap geldi ama içinde URL bulunamadı.")
+                    return None
+                    
+            except requests.RequestException as e:
+                app.logger.warning(f"Vavoo çözümleme denemesi {attempt + 1} başarısız oldu: {e}")
+                if attempt < max_retries - 1:  # Eğer son deneme değilse
+                    time.sleep(1)  # 1 saniye bekle ve tekrar dene
+                    continue
+                else:
+                    app.logger.error("Tüm Vavoo çözümleme denemeleri başarısız oldu.")
+                    return None # Tüm denemeler başarısız olursa None döndür
+        
+        return None # Döngü bir şekilde biterse (normalde olmamalı) None döndür
             
         # Solo metodo principale per il proxy
         signature = self.getAuthSignature()
