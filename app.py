@@ -1488,7 +1488,7 @@ def index():
             <div class="endpoint">
                 <h4>🎯 SIptv Resolver (Ultra-Veloce)</h4>
                 <p>Risolve tutti i link in una playlist M3U in parallelo (fino a 100 workers) con cache intelligente e timeout ottimizzati</p>
-                <div class="example">/proxy/siptv?url={URL_PLAYLİST}</div>
+                <div class="example">/proxy/siptv?url=https://raw.githubusercontent.com/pulutotv/Puluto-TV/refs/heads/main/kanallarim.m3u</div>
             </div>
             
             <div class="endpoint">
