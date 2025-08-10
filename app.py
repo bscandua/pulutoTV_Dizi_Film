@@ -36,67 +36,26 @@ class VavooResolver:
         headers = {
             "user-agent": "okhttp/4.11.0",
             "accept": "application/json", 
-            "content-type": "application/json; charset=utf-8",
-            "content-length": "1106",
-            "accept-encoding": "gzip"
+            "content-type": "application/json; charset=utf-8"
         }
         data = {
             "token": "tosFwQCJMS8qrW_AjLoHPQ41646J5dRNha6ZWHnijoYQQQoADQoXYSo7ki7O5-CsgN4CH0uRk6EEoJ0728ar9scCRQW3ZkbfrPfeCXW2VgopSW2FWDqPOoVYIuVPAOnXCZ5g",
-            "reason": "app-blur",
-            "locale": "de",
-            "theme": "dark",
+            "reason": "app-blur", "locale": "de", "theme": "dark",
             "metadata": {
-                "device": {
-                    "type": "Handset",
-                    "brand": "google",
-                    "model": "Nexus",
-                    "name": "21081111RG",
-                    "uniqueId": "d10e5d99ab665233"
-                },
-                "os": {
-                    "name": "android",
-                    "version": "7.1.2",
-                    "abis": ["arm64-v8a", "armeabi-v7a", "armeabi"],
-                    "host": "android"
-                },
+                "device": {"type": "Handset", "brand": "google", "model": "Nexus", "name": "21081111RG", "uniqueId": "d10e5d99ab665233"},
+                "os": {"name": "android", "version": "7.1.2", "abis": ["arm64-v8a", "armeabi-v7a", "armeabi"], "host": "android"},
                 "app": {
-                    "platform": "android",
-                    "version": "3.1.20",
-                    "buildId": "289515000",
-                    "engine": "hbc85",
+                    "platform": "android", "version": "3.1.20", "buildId": "289515000", "engine": "hbc85",
                     "signatures": ["6e8a975e3cbf07d5de823a760d4c2547f86c1403105020adee5de67ac510999e"],
                     "installer": "app.revanced.manager.flutter"
                 },
-                "version": {
-                    "package": "tv.vavoo.app",
-                    "binary": "3.1.20",
-                    "js": "3.1.20"
-                }
+                "version": {"package": "tv.vavoo.app", "binary": "3.1.20", "js": "3.1.20"}
             },
-            "appFocusTime": 0,
-            "playerActive": False,
-            "playDuration": 0,
-            "devMode": False,
-            "hasAddon": True,
-            "castConnected": False,
-            "package": "tv.vavoo.app",
-            "version": "3.1.20",
-            "process": "app",
-            "firstAppStart": 1743962904623,
-            "lastAppStart": 1743962904623,
-            "ipLocation": "",
-            "adblockEnabled": True,
-            "proxy": {
-                "supported": ["ss", "openvpn"],
-                "engine": "ss", 
-                "ssVersion": 1,
-                "enabled": True,
-                "autoServer": True,
-                "id": "pl-waw"
-            },
-            "iap": {
-                "supported": False
-            }
+            "appFocusTime": 0, "playerActive": False, "playDuration": 0, "devMode": False, "hasAddon": True, "castConnected": False,
+            "package": "tv.vavoo.app", "version": "3.1.20", "process": "app", "firstAppStart": 1743962904623,
+            "lastAppStart": 1743962904623, "ipLocation": "", "adblockEnabled": True,
+            "proxy": {"supported": ["ss", "openvpn"], "engine": "ss", "ssVersion": 1, "enabled": True, "autoServer": True, "id": "pl-waw"},
+            "iap": {"supported": False}
         }
         try:
             resp = self.session.post("https://www.vavoo.tv/api/app/ping", json=data, headers=headers, timeout=20)
@@ -104,12 +63,71 @@ class VavooResolver:
             result = resp.json()
             addon_sig = result.get("addonSig")
             if addon_sig:
-                            return addon_sig
+                return addon_sig
             else:
-                            return None
+                return None
         except Exception as e:
+            app.logger.error(f"getAuthSignature hatası: {e}")
             return None
 
+    def resolve_vavoo_link(self, link, verbose=False):
+        """
+        Risolve un link Vavoo usando solo il metodo principale (streammode=1)
+        AGGIORNATO: con logica di retry per gestire errori temporanei.
+        """
+        if not "vavoo.to" in link:
+            return None
+            
+        signature = self.getAuthSignature()
+        if not signature:
+            app.logger.error("Vavoo imzası alınamadı, çözümleme iptal edildi.")
+            return None
+            
+        headers = {
+            "user-agent": "MediaHubMX/2",
+            "accept": "application/json",
+            "mediahubmx-signature": signature
+        }
+        data = {
+            "language": "de",
+            "region": "AT", 
+            "url": link,
+            "clientVersion": "3.0.2"
+        }
+        
+        # --- YENİ TEKRAR DENEME MANTIĞI ---
+        max_retries = 3  # Toplamda 3 kez deneyecek
+        for attempt in range(max_retries):
+            try:
+                app.logger.info(f"Vavoo link çözümleme denemesi {attempt + 1}/{max_retries} - URL: {link}")
+                
+                resp = self.session.post("https://vavoo.to/mediahubmx-resolve.json", json=data, headers=headers, timeout=20)
+                resp.raise_for_status()
+                
+                result = resp.json()
+                resolved_url = None
+                if isinstance(result, list) and result and result[0].get("url"):
+                    resolved_url = result[0]["url"]
+                elif isinstance(result, dict) and result.get("url"):
+                    resolved_url = result["url"]
+                
+                if resolved_url:
+                    app.logger.info(f"Başarılı: Link {attempt + 1}. denemede çözüldü.")
+                    return resolved_url
+                else:
+                    app.logger.warning("Vavoo'dan cevap geldi ama içinde URL bulunamadı.")
+                    return None
+                    
+            except requests.RequestException as e:
+                app.logger.warning(f"Vavoo çözümleme denemesi {attempt + 1} başarısız oldu: {e}")
+                if attempt < max_retries - 1:
+                    time.sleep(1)
+                    continue
+                else:
+                    app.logger.error("Tüm Vavoo çözümleme denemeleri başarısız oldu.")
+                    return None
+        
+        return None
 def resolve_vavoo_link(self, link, verbose=False):
         """
         Risolve un link Vavoo usando solo il metodo principale (streammode=1)
