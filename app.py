@@ -2614,42 +2614,67 @@ if __name__ == '__main__':
 
 
 
-@app.route('/play/<stream_id>.m3u8')
+# --- /play/<id>.m3u8 Route ---
+@app.route('/play/<string:stream_id>.m3u8')
 def play_vavoo_stream(stream_id):
     """
-    https://sunucu-adresim.onrender.com/play/ID.m3u8
-    formatındaki isteği karşılar, Vavoo linkini çözer ve pre-buffer yapar.
+    https://pulutotv-dizi-film.onrender.com/play/ID.m3u8 formatındaki isteği karşılar,
+    Vavoo linkini çözer, pre-buffer yapar ve linkleri proxy üzerinden geçecek şekilde yeniden yazar.
     """
     try:
-        # Orijinal Vavoo linkini hazırla
+        # 1. Orijinal Vavoo linkini oluştur
         vavoo_url = f"https://vavoo.to/vavoo-iptv/play/{stream_id}"
-        app.logger.info(f"İstek alındı: {vavoo_url}")
+        app.logger.info(f"Yeni /play isteği alındı: {vavoo_url}")
 
-        # Linki çöz
+        # 2. Linki çözmek için mevcut VavooResolver'ı kullan
         resolved_url = vavoo_resolver.resolve_vavoo_link(vavoo_url, verbose=True)
         if not resolved_url:
+            app.logger.error(f"/play - Vavoo linki çözülemedi: {vavoo_url}")
             return jsonify({"error": "Vavoo linki çözülemedi"}), 500
+        
+        app.logger.info(f"/play - Vavoo çözümü: {resolved_url}")
 
-        app.logger.info(f"Vavoo çözümü: {resolved_url}")
+        # 3. Çözülen M3U8 içeriğini al (gerekirse proxy kullanarak)
+        proxy_config = get_proxy_for_url(resolved_url)
+        proxy_key = proxy_config['http'] if proxy_config else None
+        
+        m3u_response = make_persistent_request(resolved_url, timeout=get_dynamic_timeout(resolved_url), proxy_url=proxy_key)
+        m3u_response.raise_for_status()
+        m3u8_content = m3u_response.text
+        final_url = m3u_response.url # Redirect'leri takip ettikten sonraki son URL
 
-        # m3u8 içeriğini al
-        headers = {"User-Agent": "Mozilla/5.0"}
-        resp = requests.get(resolved_url, timeout=15, headers=headers)
-        resp.raise_for_status()
-        m3u8_content = resp.text
+        # 4. Akış içindeki linkleri proxy üzerinden geçecek şekilde yeniden yaz (en önemli kısım)
+        parsed_url = urlparse(final_url)
+        base_url = f"{parsed_url.scheme}://{parsed_url.netloc}{parsed_url.path.rsplit('/', 1)[0]}/"
+        
+        modified_m3u8 = []
+        for line in m3u8_content.splitlines():
+            line = line.strip()
+            if line.startswith("#EXT-X-KEY") and 'URI="' in line:
+                # Anahtar linklerini /proxy/key üzerinden geçir
+                line = replace_key_uri(line, "") # Headers için boş string, gerekirse eklenebilir
+            elif line and not line.startswith("#"):
+                # Segment linklerini /proxy/ts üzerinden geçir
+                segment_url = urljoin(base_url, line)
+                line = f"/proxy/ts?url={quote(segment_url)}"
+            modified_m3u8.append(line)
 
-        # Pre-buffer başlat
-        stream_id_hash = pre_buffer_manager.get_stream_id_from_url(resolved_url)
-        pre_buffer_manager.pre_buffer_segments(
-            m3u8_content,
-            base_url=resolved_url,
-            headers=headers,
-            stream_id=stream_id_hash
-        )
+        rewritten_m3u8_content = "\n".join(modified_m3u8)
 
-        # m3u8 içeriğini döndür
-        return Response(m3u8_content, content_type="application/vnd.apple.mpegurl")
+        # 5. Pre-buffer'ı tetikle (isteğe bağlı ama performans için iyi)
+        try:
+            if config_manager.load_config().get('PREBUFFER_ENABLED', False):
+                stream_id_hash = pre_buffer_manager.get_stream_id_from_url(resolved_url)
+                # Pre-buffer'ı orijinal içerikle başlat
+                thread = Thread(target=pre_buffer_manager.pre_buffer_segments, args=(m3u8_content, final_url, {}, stream_id_hash), daemon=True)
+                thread.start()
+                app.logger.info(f"/play - Pre-buffer başlatıldı, stream_id: {stream_id_hash}")
+        except Exception as pb_error:
+            app.logger.error(f"/play - Pre-buffer başlatılamadı: {pb_error}")
+            
+        # 6. Yeniden yazılmış M3U8 içeriğini istemciye gönder
+        return Response(rewritten_m3u8_content, content_type="application/vnd.apple.mpegurl")
 
     except Exception as e:
-        app.logger.error(f"/play hata: {e}")
+        app.logger.error(f"/play genel hata: {e}\n{traceback.format_exc()}")
         return jsonify({"error": str(e)}), 500
