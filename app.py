@@ -1667,54 +1667,73 @@ def url_builder():
     """
     return html_content
 
-# --- YENİ ENDPOINT: TEMİZ VAVOO URL'LERİ İÇİN ---
+# --- YENİ ENDPOINT: TEMİZ VAVOO URL'LERİ İÇİN (HIZLANDIRILMIŞ VE CACHING ENTEGRELİ) ---
 @app.route('/play/<vavoo_id>.m3u8')
 def play_vavoo_clean_url(vavoo_id):
     """
     /play/ID.m3u8 formatındaki temiz linkleri kabul edip oynatır.
-    Mevcut VavooResolver ve /proxy/ts altyapısını kullanır.
+    Mevcut VavooResolver ve cache altyapısını kullanarak açılışı hızlandırır.
     """
-    # Gelen ID'den tam Vavoo URL'sini oluştur
+    # Her istek için benzersiz bir cache anahtarı oluştur
+    cache_key = f"play_vavoo:{vavoo_id}"
+    
+    config = config_manager.load_config()
+    cache_enabled = config.get('CACHE_ENABLED', True)
+
+    # 1. ADIM: En hızlı kontrol. Sonuç direkt M3U8 cache'inde var mı?
+    if cache_enabled and cache_key in M3U8_CACHE:
+        app.logger.info(f"HIZLI YANIT: /play M3U8 cache'den bulundu: {vavoo_id}")
+        return Response(M3U8_CACHE[cache_key], mimetype="application/vnd.apple.mpegurl")
+
     original_vavoo_url = f"https://vavoo.to/vavoo-iptv/play/{vavoo_id}"
-    app.logger.info(f"Yeni endpoint /play: Gelen ID: {vavoo_id}, Oluşturulan URL: {original_vavoo_url}")
+    app.logger.info(f"Cache MISS /play: Gelen ID: {vavoo_id}, Oluşturulan URL: {original_vavoo_url}")
 
     try:
-        # Mevcut resolver'ı kullanarak linki çöz
-        final_m3u8_url = vavoo_resolver.resolve_vavoo_link(original_vavoo_url)
+        # 2. ADIM: Çözülmüş link cache'de var mı? Varsa Vavoo API'ye sormaktan kurtuluruz.
+        final_m3u8_url = None
+        if cache_enabled and original_vavoo_url in RESOLVED_LINKS_CACHE:
+            final_m3u8_url = RESOLVED_LINKS_CACHE[original_vavoo_url]
+            app.logger.info(f"HIZLANDIRMA: Çözülmüş Vavoo linki RESOLVED_LINKS_CACHE'den bulundu: {final_m3u8_url}")
+        
+        # Eğer cache'de yoksa, Vavoo API'sine sor
+        if not final_m3u8_url:
+            app.logger.info(f"Cache'de bulunamadı, Vavoo API'si ile çözülüyor: {original_vavoo_url}")
+            final_m3u8_url = vavoo_resolver.resolve_vavoo_link(original_vavoo_url)
+            # Başarılı olursa sonucu cache'e kaydet
+            if final_m3u8_url and cache_enabled:
+                RESOLVED_LINKS_CACHE[original_vavoo_url] = final_m3u8_url
+                app.logger.info(f"Çözülmüş Vavoo linki RESOLVED_LINKS_CACHE'e kaydedildi.")
+
         if not final_m3u8_url:
             app.logger.error(f"/play - Vavoo linki çözülemedi: {original_vavoo_url}")
             return "Vavoo linki çözülemedi.", 404
         
-        app.logger.info(f"Vavoo linki başarıyla çözüldü: {final_m3u8_url}")
-
-        # Çözülen .m3u8 dosyasının içeriğini çek
+        # 3. ADIM: .m3u8 içeriğini çek ve düzenle
         headers_for_fetch = {'User-Agent': 'Mozilla/5.0'}
         m3u_response = requests.get(final_m3u8_url, headers=headers_for_fetch, timeout=REQUEST_TIMEOUT)
         m3u_response.raise_for_status()
         m3u_content = m3u_response.text
         
-        # .ts linklerini yeniden yazmak için referans alınacak ana URL
         base_url_for_rewrite = m3u_response.url
 
-        # .ts segmentlerini /proxy/ts endpoint'ine yönlendirerek yeniden yaz
         modified_lines = []
         for line in m3u_content.splitlines():
             line = line.strip()
             if line and not line.startswith('#'):
-                # Segmentin tam URL'sini oluştur
                 absolute_ts_url = urljoin(base_url_for_rewrite, line)
-                # Proxy endpoint'i için URL'yi kodla
                 encoded_ts_url = quote(absolute_ts_url)
-                # Mevcut /proxy/ts endpoint'ini kullanarak yeni linki oluştur
                 rewritten_line = f"/proxy/ts?url={encoded_ts_url}"
                 modified_lines.append(rewritten_line)
             else:
-                # Yorum ve diğer direktifleri olduğu gibi koru
                 modified_lines.append(line)
 
         modified_content = "\n".join(modified_lines)
+        
+        # 4. ADIM: Sonucu ana M3U8 cache'ine kaydet
+        if cache_enabled:
+            M3U8_CACHE[cache_key] = modified_content
+            app.logger.info(f"Yeniden yazılmış M3U8, M3U8_CACHE'e kaydedildi: {cache_key}")
 
-        # Değiştirilmiş .m3u8 dosyasını kullanıcıya gönder
         return Response(modified_content, mimetype="application/vnd.apple.mpegurl")
 
     except Exception as e:
