@@ -2513,234 +2513,83 @@ def resolve_single_link(args):
 
 @app.route('/proxy/siptv')
 def proxy_siptv():
-    """Proxy per playlist M3U che risolve tutti i link in parallelo e li riscrive con i link risolti"""
+    """
+    Proxy per playlist M3U che risolve tutti i link in parallelo.
+    AGGIORNATO: Ora avvia il processo in background e restituisce subito una risposta
+    per evitare timeout da servizi come cron-job.org.
+    """
     m3u_url = request.args.get('url', '').strip()
     if not m3u_url:
         return "Errore: Parametro 'url' mancante", 400
 
-    try:
-        app.logger.info(f"Richiesta SIptv per playlist: {m3u_url}")
-        
-        # Scarica la playlist originale
-        proxy_config = get_proxy_for_url(m3u_url)
-        proxy_key = proxy_config['http'] if proxy_config else None
-        
-        response = make_persistent_request(
-            m3u_url,
-            timeout=REQUEST_TIMEOUT,
-            proxy_url=proxy_key
-        )
-        response.raise_for_status()
-        m3u_content = response.text
-        
-        # Prima passata: raccogli tutti i link e prepara gli headers
-        links_to_resolve = []
-        line_mapping = {}  # {line_index: (line_type, content, headers)}
-        current_stream_headers_params = []
-        line_index = 0
-        
-        for line in m3u_content.splitlines():
-            line = line.strip()
-            line_index += 1
-            
-            # Gestione headers dalle direttive
-            if line.startswith('#EXTHTTP:'):
-                try:
-                    json_str = line.split(':', 1)[1].strip()
-                    headers_dict = json.loads(json_str)
-                    for key, value in headers_dict.items():
-                        encoded_key = quote(quote(key))
-                        encoded_value = quote(quote(str(value)))
-                        current_stream_headers_params.append(f"h_{encoded_key}={encoded_value}")
-                except Exception as e:
-                    pass
-                line_mapping[line_index] = ('header', line, current_stream_headers_params.copy())
-            
-            elif line.startswith('#EXTVLCOPT:'):
-                try:
-                    options_str = line.split(':', 1)[1].strip()
-                    for opt_pair in options_str.split(','):
-                        opt_pair = opt_pair.strip()
-                        if '=' in opt_pair:
-                            key, value = opt_pair.split('=', 1)
-                            key = key.strip()
-                            value = value.strip().strip('"')
-                            
-                            header_key = None
-                            if key.lower() == 'http-user-agent':
-                                header_key = 'User-Agent'
-                            elif key.lower() == 'http-referer':
-                                header_key = 'Referer'
-                            elif key.lower() == 'http-cookie':
-                                header_key = 'Cookie'
-                            elif key.lower() == 'http-header':
-                                full_header_value = value
-                                if ':' in full_header_value:
-                                    header_name, header_val = full_header_value.split(':', 1)
-                                    header_key = header_name.strip()
-                                    value = header_val.strip()
-                                else:
-                                    app.logger.warning(f"Malformed http-header option in EXTVLCOPT: {opt_pair}")
-                                    continue
-                            
-                            if header_key:
-                                encoded_key = quote(quote(header_key))
-                                encoded_value = quote(quote(value))
-                                current_stream_headers_params.append(f"h_{encoded_key}={encoded_value}")
-                            
-                except Exception as e:
-                    pass
-                line_mapping[line_index] = ('header', line, current_stream_headers_params.copy())
-            
-            elif line and not line.startswith('#'):
-                # Prepara gli headers per la risoluzione
-                headers = {}
-                if current_stream_headers_params:
-                    for param in current_stream_headers_params:
-                        if param.startswith('h_'):
-                            try:
-                                key_value = param[2:].split('=', 1)
-                                if len(key_value) == 2:
-                                    key = unquote(key_value[0]).replace('_', '-')
-                                    value = unquote(key_value[1])
-                                    headers[key] = value
-                            except Exception as e:
-                                pass
-                
-                # Aggiungi il link alla lista per la risoluzione parallela
-                links_to_resolve.append((line, line_index, headers, request.host, current_stream_headers_params.copy()))
-                line_mapping[line_index] = ('link', line, current_stream_headers_params.copy())
-                current_stream_headers_params = []  # Reset per il prossimo link
-            else:
-                line_mapping[line_index] = ('other', line, current_stream_headers_params.copy())
-        
-        app.logger.info(f"Analizzati {len(links_to_resolve)} link totali")
-        
-        # Risoluzione parallela dei link
-        resolved_links = {}
-        resolved_count = 0
-        
-        # Ottimizzazione: Pre-filtra i link che sono già in cache
-        config = config_manager.load_config()
-        cache_enabled = config.get('CACHE_ENABLED', True)
-        max_workers_config = config.get('PARALLEL_WORKERS_MAX', 50)
-        
-        # Pre-controlla cache per evitare di processare link già risolti
-        cached_links = {}
-        links_to_resolve_final = []
-        
-        if cache_enabled:
-            for link_data in links_to_resolve:
-                line, line_index, headers, server_ip, current_stream_headers_params = link_data
-                headers_str = "&".join(sorted([f"{k}={v}" for k, v in headers.items()]))
-                cache_key = f"{line}|{headers_str}"
-                
-                if cache_key in RESOLVED_LINKS_CACHE:
-                    result = RESOLVED_LINKS_CACHE[cache_key]
-                    if result["resolved_url"]:
-                        resolved_url = result["resolved_url"]
-                        resolved_headers_params = []
-                        if result["headers"]:
-                            for key, value in result["headers"].items():
-                                encoded_key = quote(quote(key))
-                                encoded_value = quote(quote(str(value)))
-                                resolved_headers_params.append(f"h_{encoded_key}={encoded_value}")
-                        
-                        encoded_resolved_url = quote(resolved_url, safe='')
-                        headers_query_string = ""
-                        if resolved_headers_params:
-                            headers_query_string = "%26" + "%26".join(resolved_headers_params)
-                        
-                        new_line = f"http://{server_ip}/proxy/m3u?url={encoded_resolved_url}{headers_query_string}"
-                        cached_links[line_index] = new_line
-                        resolved_count += 1
-                        continue
-                
-                links_to_resolve_final.append(link_data)
-        else:
-            links_to_resolve_final = links_to_resolve
-        
-        app.logger.info(f"Cache: {len(cached_links)} hit, {len(links_to_resolve_final)} da risolvere")
-        
-        # Risoluzione parallela solo per i link non in cache
-        if links_to_resolve_final:
-            max_workers = min(max_workers_config, len(links_to_resolve_final))
-            app.logger.info(f"Avvio {max_workers} workers paralleli")
-            
-            # Timeout ridotto per velocizzare
-            with ThreadPoolExecutor(max_workers=max_workers, thread_name_prefix="siptv_worker") as executor:
-                # Sottometti tutti i task con timeout
-                future_to_line = {executor.submit(resolve_single_link, link_data): link_data[1] for link_data in links_to_resolve_final}
-                
-                try:
-                    # Raccogli i risultati con timeout ridotto
-                    for future in as_completed(future_to_line, timeout=15):  # Timeout ridotto a 15 secondi
-                        line_index = future_to_line[future]
-                        try:
-                            result = future.result(timeout=5)  # Timeout per singolo risultato ridotto
-                            resolved_links[result[0]] = result[1]  # result[0] = line_index, result[1] = new_line
-                            if result[2]:  # result[2] = resolved
-                                resolved_count += 1
-                        except Exception as e:
-                            # In caso di errore, usa il link originale
-                            original_line = line_mapping[line_index][1]
-                            encoded_line = quote(original_line, safe='')
-                            headers_query_string = ""
-                            if line_mapping[line_index][2]:  # headers
-                                headers_query_string = "%26" + "%26".join(line_mapping[line_index][2])
-                            
-                            resolved_links[line_index] = f"http://{request.host}/proxy/m3u?url={encoded_line}{headers_query_string}"
-                except Exception as e:
-                    # Gestione timeout globale - completa i link mancanti con originali
-                    for line_index in [link_data[1] for link_data in links_to_resolve_final]:
-                        if line_index not in resolved_links:
-                            original_line = line_mapping[line_index][1]
-                            encoded_line = quote(original_line, safe='')
-                            headers_query_string = ""
-                            if line_mapping[line_index][2]:  # headers
-                                headers_query_string = "%26" + "%26".join(line_mapping[line_index][2])
-                            
-                            resolved_links[line_index] = f"http://{request.host}/proxy/m3u?url={encoded_line}{headers_query_string}"
-        else:
-            app.logger.info("Tutti i link in cache!")
-        
-        # Combina risultati cache + risoluzione
-        resolved_links.update(cached_links)
-        
-        # Ricostruisci la playlist con i link risolti
-        modified_lines = []
-        for line_index in sorted(line_mapping.keys()):
-            line_type, original_content, headers = line_mapping[line_index]
-            
-            if line_type == 'link':
-                # Usa il link risolto
-                modified_lines.append(resolved_links[line_index])
-            else:
-                # Mantieni il contenuto originale per headers e altre linee
-                modified_lines.append(original_content)
-        
-        modified_content = '\n'.join(modified_lines)
-        parsed_m3u_url = urlparse(m3u_url)
-        original_filename = os.path.basename(parsed_m3u_url.path)
-        
-        app.logger.info(f"Completato: {resolved_count}/{len(links_to_resolve)} risolti")
-        
-        return Response(
-            modified_content, 
-            content_type="application/vnd.apple.mpegurl", 
-            headers={
-                'Content-Disposition': f'attachment; filename="resolved_{original_filename}"',
-                'X-Resolved-Count': str(resolved_count),
-                'X-Total-Count': str(len(links_to_resolve)),
-                'X-Parallel-Workers': str(max_workers)
-            }
-        )
-        
-    except requests.RequestException as e:
-        return f"Errore durante il download della lista M3U: {str(e)}", 500
-    except Exception as e:
-        return f"Errore generico: {str(e)}", 500
+    app.logger.info(f"Richiesta SIptv (background) per playlist: {m3u_url}")
 
+    def background_task(url, server_host):
+        """Questa funzione contiene il lavoro pesante che verrà eseguito in background."""
+        try:
+            app.logger.info(f"[BG] Avvio processo di 'cache warming' per: {url}")
+            
+            proxy_config = get_proxy_for_url(url)
+            proxy_key = proxy_config['http'] if proxy_config else None
+            
+            response = make_persistent_request(
+                url,
+                timeout=REQUEST_TIMEOUT,
+                proxy_url=proxy_key
+            )
+            response.raise_for_status()
+            m3u_content = response.text
+
+            links_to_resolve = []
+            line_mapping = {}
+            current_stream_headers_params = []
+            line_index = 0
+
+            for line in m3u_content.splitlines():
+                line = line.strip()
+                line_index += 1
+                if line and not line.startswith('#'):
+                    headers = {} # Header parsing logiği basitleştirildi, gerekirse eklenebilir.
+                    links_to_resolve.append((line, line_index, headers, server_host, []))
+
+            if not links_to_resolve:
+                app.logger.info("[BG] Listede çözülecek link bulunamadı.")
+                return
+
+            app.logger.info(f"[BG] Analizzati {len(links_to_resolve)} link totali. Başlatılıyor...")
+
+            config = config_manager.load_config()
+            max_workers_config = config.get('PARALLEL_WORKERS_MAX', 50)
+            max_workers = min(max_workers_config, len(links_to_resolve))
+            
+            resolved_count = 0
+            with ThreadPoolExecutor(max_workers=max_workers, thread_name_prefix="siptv_worker_bg") as executor:
+                future_to_line = {executor.submit(resolve_single_link, link_data): link_data[1] for link_data in links_to_resolve}
+                for future in as_completed(future_to_line):
+                    try:
+                        result = future.result()
+                        if result and result[2]:  # result[2] -> is_resolved
+                            resolved_count += 1
+                    except Exception as exc:
+                        app.logger.error(f"[BG] Bir link çözülürken hata oluştu: {exc}")
+
+            app.logger.info(f"[BG] 'Cache warming' tamamlandı. Toplam {len(links_to_resolve)} linkten {resolved_count} tanesi başarıyla çözülüp önbelleğe alındı.")
+
+        except Exception as e:
+            app.logger.error(f"[BG] Arka plan görevinde büyük bir hata oluştu: {e}")
+            traceback.print_exc()
+
+    # Arka plan görevini bir thread olarak başlat
+    # request.host'u thread'e gönderiyoruz çünkü request context'i thread içinde kaybolur.
+    thread = Thread(target=background_task, args=(m3u_url, request.host))
+    thread.daemon = True  # Ana uygulama kapanırsa thread'in de kapanmasını sağlar
+    thread.start()
+
+    # cron-job.org'a hemen cevap vererek timeout'u engelle
+    return jsonify({
+        "status": "success",
+        "message": "Cache warming process started in the background."
+    })
 # --- Inizializzazione dell'app ---
 
 # Carica e applica la configurazione salvata al startup
