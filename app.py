@@ -23,14 +23,75 @@ app = Flask(__name__)
 
 load_dotenv()
 
-# --- Classe VavooResolver per gestire i link Vavoo ---
+# SİLDİĞİNİZ YERE BU YENİ KODU YAPIŞTIRIN
 class VavooResolver:
     def __init__(self):
         self.session = requests.Session()
-        self.session.headers.update({
-            'User-Agent': 'MediaHubMX/2'
-        })
-    
+        self.session.headers.update({'User-Agent': 'MediaHubMX/2'})
+        # İmza ve çözülmüş linkler için akıllı önbellek
+        self.auth_cache = TTLCache(maxsize=10, ttl=3600)  # İmzayı 1 saat önbellekte tut
+        self.resolved_link_cache = TTLCache(maxsize=200, ttl=1800) # Çözülmüş linki 30 dakika tut
+
+    def getAuthSignature(self):
+        """İmzayı önbellekten alır veya Vavoo'dan yenisini ister."""
+        if "auth_sig" in self.auth_cache:
+            app.logger.info("Vavoo Signature CACHE HIT")
+            return self.auth_cache["auth_sig"]
+
+        app.logger.info("Fetching new Vavoo signature with full payload...")
+        headers = { "user-agent": "okhttp/4.11.0", "accept": "application/json", "content-type": "application/json; charset=utf-8" }
+        data = {
+            "token": "tosFwQCJMS8qrW_AjLoHPQ41646J5dRNha6ZWHnijoYQQQoADQoXYSo7ki7O5-CsgN4CH0uRk6EEoJ0728ar9scCRQW3ZkbfrPfeCXW2VgopSW2FWDqPOoVYIuVPAOnXCZ5g", "reason": "app-blur", "locale": "de", "theme": "dark",
+            "metadata": {
+                "device": {"type": "Handset", "brand": "google", "model": "Nexus", "name": "21081111RG", "uniqueId": "d10e5d99ab665233"},
+                "os": {"name": "android", "version": "7.1.2"},
+                "app": {"platform": "android", "version": "3.1.20"}
+            },
+            "package": "tv.vavoo.app", "version": "3.1.20"
+        }
+        try:
+            resp = self.session.post("https://www.vavoo.tv/api/app/ping", json=data, headers=headers, timeout=45) # Timeout artırıldı
+            resp.raise_for_status()
+            addon_sig = resp.json().get("addonSig")
+            if addon_sig:
+                app.logger.info("New Vavoo signature fetched and cached.")
+                self.auth_cache["auth_sig"] = addon_sig
+                return addon_sig
+            return None
+        except Exception as e:
+            app.logger.error(f"FATAL EXCEPTION while fetching Vavoo signature: {e}")
+            return None
+
+    def resolve_vavoo_link(self, link, verbose=False):
+        """Vavoo linkini önbellekten çözer veya yenisini ister."""
+        if link in self.resolved_link_cache:
+            app.logger.info(f"Vavoo Resolved Link CACHE HIT for: {link}")
+            return self.resolved_link_cache[link]
+
+        signature = self.getAuthSignature()
+        if not signature: return None
+
+        headers = { "user-agent": "MediaHubMX/2", "accept": "application/json", "content-type": "application/json; charset=utf-8", "mediahubmx-signature": signature }
+        data = {"language": "de", "url": link, "clientVersion": "3.0.2"}
+
+        try:
+            resp = self.session.post("https://vavoo.to/mediahubmx-resolve.json", json=data, headers=headers, timeout=45) # Timeout artırıldı
+            resp.raise_for_status()
+            result = resp.json()
+            resolved_url = None
+            if isinstance(result, list) and result and result[0].get("url"):
+                resolved_url = result[0]["url"]
+            elif isinstance(result, dict) and result.get("url"):
+                resolved_url = result.get("url")
+
+            if resolved_url:
+                app.logger.info(f"Vavoo link resolved and cached: {resolved_url}")
+                self.resolved_link_cache[link] = resolved_url
+                return resolved_url
+            return None
+        except Exception as e:
+            app.logger.error(f"FATAL EXCEPTION during Vavoo resolution: {e}")
+            return None    
     def getAuthSignature(self):
         """Funzione che replica esattamente quella dell'addon utils.py"""
         headers = {
