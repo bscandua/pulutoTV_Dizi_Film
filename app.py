@@ -36,26 +36,67 @@ class VavooResolver:
         headers = {
             "user-agent": "okhttp/4.11.0",
             "accept": "application/json", 
-            "content-type": "application/json; charset=utf-8"
+            "content-type": "application/json; charset=utf-8",
+            "content-length": "1106",
+            "accept-encoding": "gzip"
         }
         data = {
             "token": "tosFwQCJMS8qrW_AjLoHPQ41646J5dRNha6ZWHnijoYQQQoADQoXYSo7ki7O5-CsgN4CH0uRk6EEoJ0728ar9scCRQW3ZkbfrPfeCXW2VgopSW2FWDqPOoVYIuVPAOnXCZ5g",
-            "reason": "app-blur", "locale": "de", "theme": "dark",
+            "reason": "app-blur",
+            "locale": "de",
+            "theme": "dark",
             "metadata": {
-                "device": {"type": "Handset", "brand": "google", "model": "Nexus", "name": "21081111RG", "uniqueId": "d10e5d99ab665233"},
-                "os": {"name": "android", "version": "7.1.2", "abis": ["arm64-v8a", "armeabi-v7a", "armeabi"], "host": "android"},
+                "device": {
+                    "type": "Handset",
+                    "brand": "google",
+                    "model": "Nexus",
+                    "name": "21081111RG",
+                    "uniqueId": "d10e5d99ab665233"
+                },
+                "os": {
+                    "name": "android",
+                    "version": "7.1.2",
+                    "abis": ["arm64-v8a", "armeabi-v7a", "armeabi"],
+                    "host": "android"
+                },
                 "app": {
-                    "platform": "android", "version": "3.1.20", "buildId": "289515000", "engine": "hbc85",
+                    "platform": "android",
+                    "version": "3.1.20",
+                    "buildId": "289515000",
+                    "engine": "hbc85",
                     "signatures": ["6e8a975e3cbf07d5de823a760d4c2547f86c1403105020adee5de67ac510999e"],
                     "installer": "app.revanced.manager.flutter"
                 },
-                "version": {"package": "tv.vavoo.app", "binary": "3.1.20", "js": "3.1.20"}
+                "version": {
+                    "package": "tv.vavoo.app",
+                    "binary": "3.1.20",
+                    "js": "3.1.20"
+                }
             },
-            "appFocusTime": 0, "playerActive": False, "playDuration": 0, "devMode": False, "hasAddon": True, "castConnected": False,
-            "package": "tv.vavoo.app", "version": "3.1.20", "process": "app", "firstAppStart": 1743962904623,
-            "lastAppStart": 1743962904623, "ipLocation": "", "adblockEnabled": True,
-            "proxy": {"supported": ["ss", "openvpn"], "engine": "ss", "ssVersion": 1, "enabled": True, "autoServer": True, "id": "pl-waw"},
-            "iap": {"supported": False}
+            "appFocusTime": 0,
+            "playerActive": False,
+            "playDuration": 0,
+            "devMode": False,
+            "hasAddon": True,
+            "castConnected": False,
+            "package": "tv.vavoo.app",
+            "version": "3.1.20",
+            "process": "app",
+            "firstAppStart": 1743962904623,
+            "lastAppStart": 1743962904623,
+            "ipLocation": "",
+            "adblockEnabled": True,
+            "proxy": {
+                "supported": ["ss", "openvpn"],
+                "engine": "ss", 
+                "ssVersion": 1,
+                "enabled": True,
+                "autoServer": True,
+                "id": "pl-waw"
+            },
+            "iap": {
+                "supported": False
+            }
         }
         try:
             resp = self.session.post("https://www.vavoo.tv/api/app/ping", json=data, headers=headers, timeout=20)
@@ -63,129 +104,18 @@ class VavooResolver:
             result = resp.json()
             addon_sig = result.get("addonSig")
             if addon_sig:
-                return addon_sig
+                            return addon_sig
             else:
-                return None
+                            return None
         except Exception as e:
-            app.logger.error(f"getAuthSignature hatası: {e}")
             return None
 
     def resolve_vavoo_link(self, link, verbose=False):
         """
         Risolve un link Vavoo usando solo il metodo principale (streammode=1)
-        AGGIORNATO: con logica di retry per gestire errori temporanei.
         """
         if not "vavoo.to" in link:
             return None
-            
-        signature = self.getAuthSignature()
-        if not signature:
-            app.logger.error("Vavoo imzası alınamadı, çözümleme iptal edildi.")
-            return None
-            
-        headers = {
-            "user-agent": "MediaHubMX/2",
-            "accept": "application/json",
-            "mediahubmx-signature": signature
-        }
-        data = {
-            "language": "de",
-            "region": "AT", 
-            "url": link,
-            "clientVersion": "3.0.2"
-        }
-        
-        # --- YENİ TEKRAR DENEME MANTIĞI ---
-        max_retries = 3  # Toplamda 3 kez deneyecek
-        for attempt in range(max_retries):
-            try:
-                app.logger.info(f"Vavoo link çözümleme denemesi {attempt + 1}/{max_retries} - URL: {link}")
-                
-                resp = self.session.post("https://vavoo.to/mediahubmx-resolve.json", json=data, headers=headers, timeout=20)
-                resp.raise_for_status()
-                
-                result = resp.json()
-                resolved_url = None
-                if isinstance(result, list) and result and result[0].get("url"):
-                    resolved_url = result[0]["url"]
-                elif isinstance(result, dict) and result.get("url"):
-                    resolved_url = result["url"]
-                
-                if resolved_url:
-                    app.logger.info(f"Başarılı: Link {attempt + 1}. denemede çözüldü.")
-                    return resolved_url
-                else:
-                    app.logger.warning("Vavoo'dan cevap geldi ama içinde URL bulunamadı.")
-                    return None
-                    
-            except requests.RequestException as e:
-                app.logger.warning(f"Vavoo çözümleme denemesi {attempt + 1} başarısız oldu: {e}")
-                if attempt < max_retries - 1:
-                    time.sleep(1)
-                    continue
-                else:
-                    app.logger.error("Tüm Vavoo çözümleme denemeleri başarısız oldu.")
-                    return None
-        
-        return None
-def resolve_vavoo_link(self, link, verbose=False):
-        """
-        Risolve un link Vavoo usando solo il metodo principale (streammode=1)
-        AGGIORNATO: con logica di retry per gestire errori temporanei.
-        """
-        if not "vavoo.to" in link:
-            return None
-            
-        signature = self.getAuthSignature()
-        if not signature:
-            return None
-            
-        headers = {
-            "user-agent": "MediaHubMX/2",
-            "accept": "application/json",
-            "mediahubmx-signature": signature
-        }
-        data = {
-            "language": "de",
-            "region": "AT", 
-            "url": link,
-            "clientVersion": "3.0.2"
-        }
-        
-        # --- YENİ TEKRAR DENEME MANTIĞI ---
-        max_retries = 3  # Toplamda 3 kez deneyecek
-        for attempt in range(max_retries):
-            try:
-                app.logger.info(f"Vavoo link çözümleme denemesi {attempt + 1}/{max_retries} - URL: {link}")
-                
-                resp = self.session.post("https://vavoo.to/mediahubmx-resolve.json", json=data, headers=headers, timeout=20)
-                resp.raise_for_status()  # HTTP hatası varsa (örn: 502, 503) exception fırlatır.
-                
-                result = resp.json()
-                resolved_url = None
-                if isinstance(result, list) and result and result[0].get("url"):
-                    resolved_url = result[0]["url"]
-                elif isinstance(result, dict) and result.get("url"):
-                    resolved_url = result["url"]
-                
-                if resolved_url:
-                    app.logger.info(f"Başarılı: Link {attempt + 1}. denemede çözüldü.")
-                    return resolved_url  # Başarılı olursa döngüden çık ve sonucu döndür.
-                else:
-                    # Cevap geldi ama içinde URL yoksa, tekrar denemeye gerek yok.
-                    app.logger.warning("Vavoo'dan cevap geldi ama içinde URL bulunamadı.")
-                    return None
-                    
-            except requests.RequestException as e:
-                app.logger.warning(f"Vavoo çözümleme denemesi {attempt + 1} başarısız oldu: {e}")
-                if attempt < max_retries - 1:  # Eğer son deneme değilse
-                    time.sleep(1)  # 1 saniye bekle ve tekrar dene
-                    continue
-                else:
-                    app.logger.error("Tüm Vavoo çözümleme denemeleri başarısız oldu.")
-                    return None # Tüm denemeler başarısız olursa None döndür
-        
-        return None # Döngü bir şekilde biterse (normalde olmamalı) None döndür
             
         # Solo metodo principale per il proxy
         signature = self.getAuthSignature()
@@ -311,7 +241,7 @@ class ConfigManager:
             'CACHE_ENABLED' : False,
             'NO_PROXY_DOMAINS': 'github.com,raw.githubusercontent.com',
             'PREBUFFER_ENABLED': False,
-            'PREBUFFER_MAX_SEGMENTS': 5,
+            'PREBUFFER_MAX_SEGMENTS': 10,
             'PREBUFFER_MAX_SIZE_MB': 200,
             'PREBUFFER_CLEANUP_INTERVAL': 300,
             'PREBUFFER_MAX_MEMORY_PERCENT': 30.0,
@@ -921,9 +851,8 @@ def get_proxy_for_url(url):
     
     # Controlla se è un URL DaddyLive
     is_daddylive = (
-        'newkso.ru' in url.lower() or 
-        '/stream-' in url.lower() or
-        re.search(r'/premium(\d+)/mono\.m3u8$', url) is not None
+        'newkso.ru' in url.lower() or
+        re.search(r'stream-\d+', url.lower()) is not None
     )
     
     # Se è DaddyLive, usa i proxy specifici
@@ -1062,38 +991,25 @@ def get_daddylive_base_url():
     """Fetches and caches the dynamic base URL for DaddyLive."""
     global DADDYLIVE_BASE_URL, LAST_FETCH_TIME
     current_time = time.time()
-    
     if DADDYLIVE_BASE_URL and (current_time - LAST_FETCH_TIME < FETCH_INTERVAL):
         return DADDYLIVE_BASE_URL
 
+    # Segui solo i redirect di DADDYLIVE_BASE_URL
     try:
-        app.logger.info("Fetching dynamic DaddyLive base URL from GitHub...")
-        github_url = 'https://raw.githubusercontent.com/nzo66/dlhd_url/refs/heads/main/dlhd.xml'
-        
-        # Force direct connection for GitHub (no proxy)
-        response = requests.get(
-            github_url,
-            timeout=REQUEST_TIMEOUT,
-            proxies=None,  # Force direct connection
-            verify=VERIFY_SSL
-        )
+        base_url = DADDYLIVE_BASE_URL or "https://daddylive.sx/"
+        response = requests.get(base_url, timeout=REQUEST_TIMEOUT, allow_redirects=True, verify=VERIFY_SSL)
         response.raise_for_status()
-        content = response.text
-        match = re.search(r'src\s*=\s*"([^"]*)"', content)
-        if match:
-            base_url = match.group(1)
-            if not base_url.endswith('/'):
-                base_url += '/'
-            DADDYLIVE_BASE_URL = base_url
-            LAST_FETCH_TIME = current_time
-            app.logger.info(f"Dynamic DaddyLive base URL updated to: {DADDYLIVE_BASE_URL}")
-            return DADDYLIVE_BASE_URL
-    except requests.RequestException as e:
-        app.logger.error(f"Error fetching dynamic DaddyLive URL: {e}. Using fallback.")
-    
-    DADDYLIVE_BASE_URL = "https://daddylive.sx/"
-    app.logger.info(f"Using fallback DaddyLive URL: {DADDYLIVE_BASE_URL}")
-    return DADDYLIVE_BASE_URL
+        final_url = response.url
+        if not final_url.endswith('/'):
+            final_url += '/'
+        DADDYLIVE_BASE_URL = final_url
+        LAST_FETCH_TIME = current_time
+        app.logger.info(f"DaddyLive base URL resolved to: {DADDYLIVE_BASE_URL}")
+        return DADDYLIVE_BASE_URL
+    except Exception as e:
+        DADDYLIVE_BASE_URL = "https://daddylive.sx/"
+        app.logger.info(f"Using fallback DaddyLive URL: {DADDYLIVE_BASE_URL}")
+        return DADDYLIVE_BASE_URL
 
 get_daddylive_base_url()
 
@@ -1190,10 +1106,8 @@ def resolve_m3u8_link(url, headers=None):
     #    o "/stream-", altrimenti viene passato direttamente.
     
     is_daddylive_link = (
-        'newkso.ru' in clean_url.lower() or 
-        '/stream-' in clean_url.lower() or
-        # Aggiungiamo anche i pattern del vecchio estrattore per mantenere la compatibilità
-        re.search(r'/premium(\d+)/mono\.m3u8$', clean_url) is not None
+        'newkso.ru' in clean_url.lower() or
+        re.search(r'stream-\d+', clean_url.lower()) is not None
     )
 
     if not is_daddylive_link:
@@ -1239,7 +1153,7 @@ def resolve_m3u8_link(url, headers=None):
     final_headers_for_resolving = {**final_headers, **daddylive_headers}
 
     try:
-        github_url = 'https://raw.githubusercontent.com/nzo66/dlhd_url/refs/heads/main/dlhd.xml'
+        github_url = 'https://raw.githubusercontent.com/thecrewwh/dl_url/refs/heads/main/dl.xml'
         main_url_req = requests.get(
             github_url,
             timeout=10,  # Timeout ridotto per GitHub
@@ -1737,83 +1651,53 @@ def url_builder():
     """
     return html_content
 
-# --- YENİ ENDPOINT: TEMİZ VAVOO URL'LERİ İÇİN (HIZLANDIRILMIŞ VE DÜZELTİLMİŞ CACHING) ---
-@app.route('/play/<vavoo_id>.m3u8')
-def play_vavoo_clean_url(vavoo_id):
-    """
-    /play/ID.m3u8 formatındaki temiz linkleri kabul edip oynatır.
-    Mevcut VavooResolver ve DÜZELTİLMİŞ cache altyapısını kullanarak açılışı hızlandırır.
-    """
-    cache_key = f"play_vavoo:{vavoo_id}"
-    
-    config = config_manager.load_config()
-    cache_enabled = config.get('CACHE_ENABLED', True)
 
-    if cache_enabled and cache_key in M3U8_CACHE:
-        app.logger.info(f"HIZLI YANIT: /play M3U8 cache'den bulundu: {vavoo_id}")
-        return Response(M3U8_CACHE[cache_key], mimetype="application/vnd.apple.mpegurl")
+@app.route('/proxy/vavoo')
+def proxy_vavoo():
+    """Route specifica per testare la risoluzione Vavoo"""
+    url = request.args.get('url', '').strip()
+    if not url:
+        return jsonify({
+            "error": "Parametro 'url' mancante",
+            "example": "/proxy/vavoo?url=https://vavoo.to/vavoo-iptv/play/277580225585f503fbfc87"
+        }), 400
 
-    original_vavoo_url = f"https://vavoo.to/vavoo-iptv/play/{vavoo_id}"
-    app.logger.info(f"Cache MISS /play: Gelen ID: {vavoo_id}, Oluşturulan URL: {original_vavoo_url}")
+    # Verifica che sia un link Vavoo
+    if 'vavoo.to' not in url.lower():
+        return jsonify({
+            "error": "URL non è un link Vavoo",
+            "received": url
+        }), 400
 
     try:
-        final_m3u8_url = None
-        # DÜZELTME: İki sistemin uyumlu çalışması için cache okuma mantığı güncellendi.
-        if cache_enabled and original_vavoo_url in RESOLVED_LINKS_CACHE:
-            cached_data = RESOLVED_LINKS_CACHE[original_vavoo_url]
-            # Önbellekteki verinin formatını kontrol et (string mi, dictionary mi)
-            if isinstance(cached_data, dict):
-                # /proxy/siptv tarafından kaydedilen dictionary formatı
-                final_m3u8_url = cached_data.get('resolved_url')
-                app.logger.info(f"HIZLANDIRMA: Çözülmüş Vavoo linki (dict formatında) cache'den bulundu: {final_m3u8_url}")
-            else: 
-                # Eski formatla uyumluluk için string kontrolü
-                final_m3u8_url = cached_data
-                app.logger.info(f"HIZLANDIRMA: Çözülmüş Vavoo linki (string formatında) cache'den bulundu: {final_m3u8_url}")
+        app.logger.info(f"Richiesta risoluzione Vavoo: {url}")
+        resolved = vavoo_resolver.resolve_vavoo_link(url, verbose=True)
         
-        if not final_m3u8_url:
-            app.logger.info(f"Cache'de bulunamadı, Vavoo API'si ile çözülüyor: {original_vavoo_url}")
-            final_m3u8_url = vavoo_resolver.resolve_vavoo_link(original_vavoo_url)
-            if final_m3u8_url and cache_enabled:
-                # DİKKAT: Burada cache'e sadece linki (string) kaydediyoruz ki tutarlı olsun.
-                # /proxy/siptv daha detaylı kaydeder, bu bölüm sadece kendi ihtiyacını kaydeder.
-                RESOLVED_LINKS_CACHE[original_vavoo_url] = final_m3u8_url
-                app.logger.info(f"Çözülmüş Vavoo linki RESOLVED_LINKS_CACHE'e kaydedildi.")
-
-        if not final_m3u8_url:
-            app.logger.error(f"/play - Vavoo linki çözülemedi: {original_vavoo_url}")
-            return "Vavoo linki çözülemedi.", 404
-        
-        headers_for_fetch = {'User-Agent': 'Mozilla/5.0'}
-        m3u_response = requests.get(final_m3u8_url, headers=headers_for_fetch, timeout=REQUEST_TIMEOUT)
-        m3u_response.raise_for_status()
-        m3u_content = m3u_response.text
-        
-        base_url_for_rewrite = m3u_response.url
-
-        modified_lines = []
-        for line in m3u_content.splitlines():
-            line = line.strip()
-            if line and not line.startswith('#'):
-                absolute_ts_url = urljoin(base_url_for_rewrite, line)
-                encoded_ts_url = quote(absolute_ts_url)
-                rewritten_line = f"/proxy/ts?url={encoded_ts_url}"
-                modified_lines.append(rewritten_line)
-            else:
-                modified_lines.append(line)
-
-        modified_content = "\n".join(modified_lines)
-        
-        if cache_enabled:
-            M3U8_CACHE[cache_key] = modified_content
-            app.logger.info(f"Yeniden yazılmış M3U8, M3U8_CACHE'e kaydedildi: {cache_key}")
-
-        return Response(modified_content, mimetype="application/vnd.apple.mpegurl")
-
+        if resolved:
+            app.logger.info(f"Vavoo risolto: {resolved}")
+            return jsonify({
+                "status": "success",
+                "original_url": url,
+                "resolved_url": resolved,
+                "method": "vavoo_direct"
+            })
+        else:
+            app.logger.warning(f"Risoluzione Vavoo fallita per: {url}")
+            return jsonify({
+                "status": "error",
+                "original_url": url,
+                "resolved_url": None,
+                "error": "Impossibile risolvere il link Vavoo"
+            }), 500
+            
     except Exception as e:
-        app.logger.error(f"/play endpoint hatası: {e}")
-        traceback.print_exc()
-        return "Proxy hatası: Kaynak M3U8 alınırken veya işlenirken bir sorun oluştu.", 502
+        app.logger.error(f"Errore nella risoluzione Vavoo: {e}")
+        return jsonify({
+            "status": "error",
+            "original_url": url,
+            "error": str(e)
+        }), 500
+
 @app.route('/proxy/m3u')
 def proxy_m3u():
     """Proxy per file M3U e M3U8 con supporto DaddyLive 2025, caching intelligente e pre-buffering"""
@@ -2471,83 +2355,234 @@ def resolve_single_link(args):
 
 @app.route('/proxy/siptv')
 def proxy_siptv():
-    """
-    Proxy per playlist M3U che risolve tutti i link in parallelo.
-    AGGIORNATO: Ora avvia il processo in background e restituisce subito una risposta
-    per evitare timeout da servizi come cron-job.org.
-    """
+    """Proxy per playlist M3U che risolve tutti i link in parallelo e li riscrive con i link risolti"""
     m3u_url = request.args.get('url', '').strip()
     if not m3u_url:
         return "Errore: Parametro 'url' mancante", 400
 
-    app.logger.info(f"Richiesta SIptv (background) per playlist: {m3u_url}")
-
-    def background_task(url, server_host):
-        """Questa funzione contiene il lavoro pesante che verrà eseguito in background."""
-        try:
-            app.logger.info(f"[BG] Avvio processo di 'cache warming' per: {url}")
+    try:
+        app.logger.info(f"Richiesta SIptv per playlist: {m3u_url}")
+        
+        # Scarica la playlist originale
+        proxy_config = get_proxy_for_url(m3u_url)
+        proxy_key = proxy_config['http'] if proxy_config else None
+        
+        response = make_persistent_request(
+            m3u_url,
+            timeout=REQUEST_TIMEOUT,
+            proxy_url=proxy_key
+        )
+        response.raise_for_status()
+        m3u_content = response.text
+        
+        # Prima passata: raccogli tutti i link e prepara gli headers
+        links_to_resolve = []
+        line_mapping = {}  # {line_index: (line_type, content, headers)}
+        current_stream_headers_params = []
+        line_index = 0
+        
+        for line in m3u_content.splitlines():
+            line = line.strip()
+            line_index += 1
             
-            proxy_config = get_proxy_for_url(url)
-            proxy_key = proxy_config['http'] if proxy_config else None
+            # Gestione headers dalle direttive
+            if line.startswith('#EXTHTTP:'):
+                try:
+                    json_str = line.split(':', 1)[1].strip()
+                    headers_dict = json.loads(json_str)
+                    for key, value in headers_dict.items():
+                        encoded_key = quote(quote(key))
+                        encoded_value = quote(quote(str(value)))
+                        current_stream_headers_params.append(f"h_{encoded_key}={encoded_value}")
+                except Exception as e:
+                    pass
+                line_mapping[line_index] = ('header', line, current_stream_headers_params.copy())
             
-            response = make_persistent_request(
-                url,
-                timeout=REQUEST_TIMEOUT,
-                proxy_url=proxy_key
-            )
-            response.raise_for_status()
-            m3u_content = response.text
-
-            links_to_resolve = []
-            line_mapping = {}
-            current_stream_headers_params = []
-            line_index = 0
-
-            for line in m3u_content.splitlines():
-                line = line.strip()
-                line_index += 1
-                if line and not line.startswith('#'):
-                    headers = {} # Header parsing logiği basitleştirildi, gerekirse eklenebilir.
-                    links_to_resolve.append((line, line_index, headers, server_host, []))
-
-            if not links_to_resolve:
-                app.logger.info("[BG] Listede çözülecek link bulunamadı.")
-                return
-
-            app.logger.info(f"[BG] Analizzati {len(links_to_resolve)} link totali. Başlatılıyor...")
-
-            config = config_manager.load_config()
-            max_workers_config = config.get('PARALLEL_WORKERS_MAX', 50)
-            max_workers = min(max_workers_config, len(links_to_resolve))
+            elif line.startswith('#EXTVLCOPT:'):
+                try:
+                    options_str = line.split(':', 1)[1].strip()
+                    for opt_pair in options_str.split(','):
+                        opt_pair = opt_pair.strip()
+                        if '=' in opt_pair:
+                            key, value = opt_pair.split('=', 1)
+                            key = key.strip()
+                            value = value.strip().strip('"')
+                            
+                            header_key = None
+                            if key.lower() == 'http-user-agent':
+                                header_key = 'User-Agent'
+                            elif key.lower() == 'http-referer':
+                                header_key = 'Referer'
+                            elif key.lower() == 'http-cookie':
+                                header_key = 'Cookie'
+                            elif key.lower() == 'http-header':
+                                full_header_value = value
+                                if ':' in full_header_value:
+                                    header_name, header_val = full_header_value.split(':', 1)
+                                    header_key = header_name.strip()
+                                    value = header_val.strip()
+                                else:
+                                    app.logger.warning(f"Malformed http-header option in EXTVLCOPT: {opt_pair}")
+                                    continue
+                            
+                            if header_key:
+                                encoded_key = quote(quote(header_key))
+                                encoded_value = quote(quote(value))
+                                current_stream_headers_params.append(f"h_{encoded_key}={encoded_value}")
+                            
+                except Exception as e:
+                    pass
+                line_mapping[line_index] = ('header', line, current_stream_headers_params.copy())
             
-            resolved_count = 0
-            with ThreadPoolExecutor(max_workers=max_workers, thread_name_prefix="siptv_worker_bg") as executor:
-                future_to_line = {executor.submit(resolve_single_link, link_data): link_data[1] for link_data in links_to_resolve}
-                for future in as_completed(future_to_line):
-                    try:
-                        result = future.result()
-                        if result and result[2]:  # result[2] -> is_resolved
-                            resolved_count += 1
-                    except Exception as exc:
-                        app.logger.error(f"[BG] Bir link çözülürken hata oluştu: {exc}")
+            elif line and not line.startswith('#'):
+                # Prepara gli headers per la risoluzione
+                headers = {}
+                if current_stream_headers_params:
+                    for param in current_stream_headers_params:
+                        if param.startswith('h_'):
+                            try:
+                                key_value = param[2:].split('=', 1)
+                                if len(key_value) == 2:
+                                    key = unquote(key_value[0]).replace('_', '-')
+                                    value = unquote(key_value[1])
+                                    headers[key] = value
+                            except Exception as e:
+                                pass
+                
+                # Aggiungi il link alla lista per la risoluzione parallela
+                links_to_resolve.append((line, line_index, headers, request.host, current_stream_headers_params.copy()))
+                line_mapping[line_index] = ('link', line, current_stream_headers_params.copy())
+                current_stream_headers_params = []  # Reset per il prossimo link
+            else:
+                line_mapping[line_index] = ('other', line, current_stream_headers_params.copy())
+        
+        app.logger.info(f"Analizzati {len(links_to_resolve)} link totali")
+        
+        # Risoluzione parallela dei link
+        resolved_links = {}
+        resolved_count = 0
+        
+        # Ottimizzazione: Pre-filtra i link che sono già in cache
+        config = config_manager.load_config()
+        cache_enabled = config.get('CACHE_ENABLED', True)
+        max_workers_config = config.get('PARALLEL_WORKERS_MAX', 50)
+        
+        # Pre-controlla cache per evitare di processare link già risolti
+        cached_links = {}
+        links_to_resolve_final = []
+        
+        if cache_enabled:
+            for link_data in links_to_resolve:
+                line, line_index, headers, server_ip, current_stream_headers_params = link_data
+                headers_str = "&".join(sorted([f"{k}={v}" for k, v in headers.items()]))
+                cache_key = f"{line}|{headers_str}"
+                
+                if cache_key in RESOLVED_LINKS_CACHE:
+                    result = RESOLVED_LINKS_CACHE[cache_key]
+                    if result["resolved_url"]:
+                        resolved_url = result["resolved_url"]
+                        resolved_headers_params = []
+                        if result["headers"]:
+                            for key, value in result["headers"].items():
+                                encoded_key = quote(quote(key))
+                                encoded_value = quote(quote(str(value)))
+                                resolved_headers_params.append(f"h_{encoded_key}={encoded_value}")
+                        
+                        encoded_resolved_url = quote(resolved_url, safe='')
+                        headers_query_string = ""
+                        if resolved_headers_params:
+                            headers_query_string = "%26" + "%26".join(resolved_headers_params)
+                        
+                        new_line = f"http://{server_ip}/proxy/m3u?url={encoded_resolved_url}{headers_query_string}"
+                        cached_links[line_index] = new_line
+                        resolved_count += 1
+                        continue
+                
+                links_to_resolve_final.append(link_data)
+        else:
+            links_to_resolve_final = links_to_resolve
+        
+        app.logger.info(f"Cache: {len(cached_links)} hit, {len(links_to_resolve_final)} da risolvere")
+        
+        # Risoluzione parallela solo per i link non in cache
+        if links_to_resolve_final:
+            max_workers = min(max_workers_config, len(links_to_resolve_final))
+            app.logger.info(f"Avvio {max_workers} workers paralleli")
+            
+            # Timeout ridotto per velocizzare
+            with ThreadPoolExecutor(max_workers=max_workers, thread_name_prefix="siptv_worker") as executor:
+                # Sottometti tutti i task con timeout
+                future_to_line = {executor.submit(resolve_single_link, link_data): link_data[1] for link_data in links_to_resolve_final}
+                
+                try:
+                    # Raccogli i risultati con timeout ridotto
+                    for future in as_completed(future_to_line, timeout=15):  # Timeout ridotto a 15 secondi
+                        line_index = future_to_line[future]
+                        try:
+                            result = future.result(timeout=5)  # Timeout per singolo risultato ridotto
+                            resolved_links[result[0]] = result[1]  # result[0] = line_index, result[1] = new_line
+                            if result[2]:  # result[2] = resolved
+                                resolved_count += 1
+                        except Exception as e:
+                            # In caso di errore, usa il link originale
+                            original_line = line_mapping[line_index][1]
+                            encoded_line = quote(original_line, safe='')
+                            headers_query_string = ""
+                            if line_mapping[line_index][2]:  # headers
+                                headers_query_string = "%26" + "%26".join(line_mapping[line_index][2])
+                            
+                            resolved_links[line_index] = f"http://{request.host}/proxy/m3u?url={encoded_line}{headers_query_string}"
+                except Exception as e:
+                    # Gestione timeout globale - completa i link mancanti con originali
+                    for line_index in [link_data[1] for link_data in links_to_resolve_final]:
+                        if line_index not in resolved_links:
+                            original_line = line_mapping[line_index][1]
+                            encoded_line = quote(original_line, safe='')
+                            headers_query_string = ""
+                            if line_mapping[line_index][2]:  # headers
+                                headers_query_string = "%26" + "%26".join(line_mapping[line_index][2])
+                            
+                            resolved_links[line_index] = f"http://{request.host}/proxy/m3u?url={encoded_line}{headers_query_string}"
+        else:
+            app.logger.info("Tutti i link in cache!")
+        
+        # Combina risultati cache + risoluzione
+        resolved_links.update(cached_links)
+        
+        # Ricostruisci la playlist con i link risolti
+        modified_lines = []
+        for line_index in sorted(line_mapping.keys()):
+            line_type, original_content, headers = line_mapping[line_index]
+            
+            if line_type == 'link':
+                # Usa il link risolto
+                modified_lines.append(resolved_links[line_index])
+            else:
+                # Mantieni il contenuto originale per headers e altre linee
+                modified_lines.append(original_content)
+        
+        modified_content = '\n'.join(modified_lines)
+        parsed_m3u_url = urlparse(m3u_url)
+        original_filename = os.path.basename(parsed_m3u_url.path)
+        
+        app.logger.info(f"Completato: {resolved_count}/{len(links_to_resolve)} risolti")
+        
+        return Response(
+            modified_content, 
+            content_type="application/vnd.apple.mpegurl", 
+            headers={
+                'Content-Disposition': f'attachment; filename="resolved_{original_filename}"',
+                'X-Resolved-Count': str(resolved_count),
+                'X-Total-Count': str(len(links_to_resolve)),
+                'X-Parallel-Workers': str(max_workers)
+            }
+        )
+        
+    except requests.RequestException as e:
+        return f"Errore durante il download della lista M3U: {str(e)}", 500
+    except Exception as e:
+        return f"Errore generico: {str(e)}", 500
 
-            app.logger.info(f"[BG] 'Cache warming' tamamlandı. Toplam {len(links_to_resolve)} linkten {resolved_count} tanesi başarıyla çözülüp önbelleğe alındı.")
-
-        except Exception as e:
-            app.logger.error(f"[BG] Arka plan görevinde büyük bir hata oluştu: {e}")
-            traceback.print_exc()
-
-    # Arka plan görevini bir thread olarak başlat
-    # request.host'u thread'e gönderiyoruz çünkü request context'i thread içinde kaybolur.
-    thread = Thread(target=background_task, args=(m3u_url, request.host))
-    thread.daemon = True  # Ana uygulama kapanırsa thread'in de kapanmasını sağlar
-    thread.start()
-
-    # cron-job.org'a hemen cevap vererek timeout'u engelle
-    return jsonify({
-        "status": "success",
-        "message": "Cache warming process started in the background."
-    })
 # --- Inizializzazione dell'app ---
 
 # Carica e applica la configurazione salvata al startup
@@ -2576,3 +2611,45 @@ if __name__ == '__main__':
     
     # Avvia solo Flask senza WebSocket
     app.run(host="0.0.0.0", port=port, debug=False)
+
+
+
+@app.route('/play/<stream_id>.m3u8')
+def play_vavoo_stream(stream_id):
+    """
+    https://sunucu-adresim.onrender.com/play/ID.m3u8
+    formatındaki isteği karşılar, Vavoo linkini çözer ve pre-buffer yapar.
+    """
+    try:
+        # Orijinal Vavoo linkini hazırla
+        vavoo_url = f"https://vavoo.to/vavoo-iptv/play/{stream_id}"
+        app.logger.info(f"İstek alındı: {vavoo_url}")
+
+        # Linki çöz
+        resolved_url = vavoo_resolver.resolve_vavoo_link(vavoo_url, verbose=True)
+        if not resolved_url:
+            return jsonify({"error": "Vavoo linki çözülemedi"}), 500
+
+        app.logger.info(f"Vavoo çözümü: {resolved_url}")
+
+        # m3u8 içeriğini al
+        headers = {"User-Agent": "Mozilla/5.0"}
+        resp = requests.get(resolved_url, timeout=15, headers=headers)
+        resp.raise_for_status()
+        m3u8_content = resp.text
+
+        # Pre-buffer başlat
+        stream_id_hash = pre_buffer_manager.get_stream_id_from_url(resolved_url)
+        pre_buffer_manager.pre_buffer_segments(
+            m3u8_content,
+            base_url=resolved_url,
+            headers=headers,
+            stream_id=stream_id_hash
+        )
+
+        # m3u8 içeriğini döndür
+        return Response(m3u8_content, content_type="application/vnd.apple.mpegurl")
+
+    except Exception as e:
+        app.logger.error(f"/play hata: {e}")
+        return jsonify({"error": str(e)}), 500
