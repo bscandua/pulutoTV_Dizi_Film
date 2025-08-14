@@ -2,12 +2,11 @@ name: Vavoo Önbellek Isıtıcı
 
 on:
   schedule:
-    # Bu cron zamanlaması, her 4 saatte bir çalışmasını sağlar.
-    # Daha sık veya daha seyrek yapmak için bu satırı değiştirebilirsiniz.
+    # Her 4 saatte bir çalışır.
     - cron: '0 */4 * * *'
   workflow_dispatch:
-    # Bu satır, Actions sekmesinden iş akışını manuel olarak başlatmanızı sağlar.
-
+    # Manuel olarak çalıştırabilmek için
+    
 jobs:
   warm-up-the-cache:
     runs-on: ubuntu-latest
@@ -25,6 +24,5 @@ jobs:
 
       - name: Önbellek ısıtma scriptini çalıştır
         env:
-          # Bir sonraki adımda oluşturacağımız GitHub Secret'ı burada kullanıyoruz
           MY_APP_URL: ${{ secrets.HF_APP_URL }}
         run: python warm_cache.py
