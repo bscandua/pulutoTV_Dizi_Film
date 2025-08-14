@@ -28,14 +28,17 @@ EXPOSE 7860
 #    - Worker class sync (più stabile per proxy HTTP)
 #    - Timeout adeguati per streaming
 #    - Logging su stdout/stderr
+
+# DockerfileHF dosyasının sonundaki CMD satırını değiştirin
+
+# 7. Comando per avviare Gunicorn ottimizzato per HuggingFace Spaces
+
+#    - Worker class 'gevent' olarak değiştirildi (Yüksek performanslı, asenkron)
+#    - Timeout 90 saniyeye ayarlandı
 CMD ["gunicorn", "app:app", \
-     "-w", "4", \
-     "--worker-class", "sync", \
+     "-w", "2", \
+     "--worker-class", "gevent", \
      "-b", "0.0.0.0:7860", \
-     "--timeout", "120", \
+     "--timeout", "90", \
      "--keep-alive", "5", \
-     "--max-requests", "1000", \
-     "--max-requests-jitter", "100", \
-     "--access-logfile", "-", \
-     "--error-logfile", "-", \
      "--log-level", "info"]

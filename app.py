@@ -23,43 +23,130 @@ app = Flask(__name__)
 
 load_dotenv()
 
-# SİLDİĞİNİZ YERE BU YENİ KODU YAPIŞTIRIN
+# app.py DOSYASINDAKİ MEVCUT VavooResolver SINIFINI KOMPLE SİLİP,
+# BU GÜNCELLENMİŞ VERSİYONU YAPIŞTIRIN.
+
 class VavooResolver:
     def __init__(self):
         self.session = requests.Session()
-        self.session.headers.update({'User-Agent': 'MediaHubMX/2'})
-        # İmza ve çözülmüş linkler için akıllı önbellek
-        self.auth_cache = TTLCache(maxsize=10, ttl=3600)  # İmzayı 1 saat önbellekte tut
-        self.resolved_link_cache = TTLCache(maxsize=200, ttl=1800) # Çözülmüş linki 30 dakika tut
+        self.session.headers.update({'User-Agent': 'okhttp/4.11.0'})
+        
+        # --- DEĞİŞİKLİK BURADA ---
+        # Önbellek süreleri isteğiniz üzerine güncellendi:
+        # İmza önbelleği: 400 saat (1,440,000 saniye)
+        # Çözülmüş link önbelleği: 300 saat (1,080,000 saniye)
+        self.auth_cache = TTLCache(maxsize=10, ttl=1440000)
+        self.resolved_link_cache = TTLCache(maxsize=200, ttl=1080000)
+        # --- DEĞİŞİKLİK SONU ---
+        
+        self.lock = Lock()
 
     def getAuthSignature(self):
-        """İmzayı önbellekten alır veya Vavoo'dan yenisini ister."""
-        if "auth_sig" in self.auth_cache:
-            app.logger.info("Vavoo Signature CACHE HIT")
-            return self.auth_cache["auth_sig"]
+        """
+        Vavoo'dan kimlik doğrulama imzasını alır.
+        Eğer birden fazla istek aynı anda gelirse, sadece biri imzayı alır, diğerleri bekler.
+        """
+        with self.lock:
+            if "auth_sig" in self.auth_cache:
+                app.logger.info("Vavoo Signature CACHE HIT")
+                return self.auth_cache["auth_sig"]
 
-        app.logger.info("Fetching new Vavoo signature with full payload...")
-        headers = { "user-agent": "okhttp/4.11.0", "accept": "application/json", "content-type": "application/json; charset=utf-8" }
-        data = {
-            "token": "tosFwQCJMS8qrW_AjLoHPQ41646J5dRNha6ZWHnijoYQQQoADQoXYSo7ki7O5-CsgN4CH0uRk6EEoJ0728ar9scCRQW3ZkbfrPfeCXW2VgopSW2FWDqPOoVYIuVPAOnXCZ5g", "reason": "app-blur", "locale": "de", "theme": "dark",
-            "metadata": {
-                "device": {"type": "Handset", "brand": "google", "model": "Nexus", "name": "21081111RG", "uniqueId": "d10e5d99ab665233"},
-                "os": {"name": "android", "version": "7.1.2"},
-                "app": {"platform": "android", "version": "3.1.20"}
-            },
-            "package": "tv.vavoo.app", "version": "3.1.20"
-        }
+            app.logger.info("Yeni Vavoo imzası alınıyor...")
+            headers = { "accept": "application/json", "content-type": "application/json; charset=utf-8" }
+            data = {
+                "token": "tosFwQCJMS8qrW_AjLoHPQ41646J5dRNha6ZWHnijoYQQQoADQoXYSo7ki7O5-CsgN4CH0uRk6EEoJ0728ar9scCRQW3ZkbfrPfeCXW2VgopSW2FWDqPOoVYIuVPAOnXCZ5g",
+                "reason": "app-blur", "locale": "de"
+            }
+            try:
+                resp = self.session.post("https://www.vavoo.tv/api/app/ping", json=data, headers=headers, timeout=15)
+                resp.raise_for_status()
+                addon_sig = resp.json().get("addonSig")
+                if addon_sig:
+                    app.logger.info("Yeni Vavoo imzası başarıyla alındı ve önbelleğe kaydedildi.")
+                    self.auth_cache["auth_sig"] = addon_sig
+                    return addon_sig
+                else:
+                    app.logger.error("Vavoo API yanıtında 'addonSig' bulunamadı.")
+                    return None
+            except Exception as e:
+                app.logger.error(f"Vavoo imzası alınırken KRİTİK HATA: {e}")
+                return None
+
+    def resolve_vavoo_link(self, link, verbose=False):
+        """
+        Vavoo linkini çözer. İmza yoksa önce onu alır ve sonra linki çözer.
+        """
+        if link in self.resolved_link_cache:
+            app.logger.info(f"Çözülmüş Vavoo linki önbellekten bulundu: {link}")
+            return self.resolved_link_cache[link]
+
+        app.logger.info(f"Yeni bir Vavoo linki çözülüyor: {link}")
+
+        signature = self.getAuthSignature()
+        if not signature:
+            app.logger.error("İmza alınamadığı için link çözme işlemi iptal edildi.")
+            return None
+
+        app.logger.info("İmza hazır, link çözme isteği gönderiliyor.")
+        headers = { "user-agent": "MediaHubMX/2", "accept": "application/json", "mediahubmx-signature": signature }
+        data = {"url": link, "language": "de"}
+
         try:
-            resp = self.session.post("https://www.vavoo.tv/api/app/ping", json=data, headers=headers, timeout=45) # Timeout artırıldı
+            resp = self.session.post("https://vavoo.to/mediahubmx-resolve.json", json=data, headers=headers, timeout=15)
             resp.raise_for_status()
-            addon_sig = resp.json().get("addonSig")
-            if addon_sig:
-                app.logger.info("New Vavoo signature fetched and cached.")
-                self.auth_cache["auth_sig"] = addon_sig
-                return addon_sig
+            result = resp.json()
+
+            resolved_url = None
+            if isinstance(result, list) and result and result[0].get("url"):
+                resolved_url = result[0]["url"]
+            elif isinstance(result, dict) and result.get("url"):
+                resolved_url = result.get("url")
+
+            if resolved_url:
+                app.logger.info(f"Vavoo linki başarıyla çözüldü ve önbelleğe kaydedildi: {resolved_url}")
+                self.resolved_link_cache[link] = resolved_url
+                return resolved_url
+            else:
+                app.logger.warning(f"Vavoo link çözümlemesi başarılı oldu ancak yanıt bir URL içermiyordu. Yanıt: {result}")
+                return None
+        except Exception as e:
+            app.logger.error(f"Vavoo linki çözülürken KRİTİK HATA: {e}")
+            return None
+            
+    def resolve_vavoo_link(self, link, verbose=False):
+        """Vavoo linkini önbellekten çözer veya yenisini ister (Optimize Edilmiş Versiyon)."""
+        if link in self.resolved_link_cache:
+            app.logger.info(f"Vavoo Resolved Link CACHE HIT for: {link}")
+            return self.resolved_link_cache[link]
+
+        signature = self.getAuthSignature()
+        if not signature:
+            app.logger.error("Cannot resolve Vavoo link without a signature.")
+            return None
+
+        headers = { "user-agent": "MediaHubMX/2", "accept": "application/json", "mediahubmx-signature": signature }
+        data = {"url": link}
+
+        try:
+            resp = self.session.post("https://vavoo.to/mediahubmx-resolve.json", json=data, headers=headers, timeout=15)
+            resp.raise_for_status()
+            result = resp.json()
+            
+            resolved_url = None
+            if isinstance(result, list) and result and result[0].get("url"):
+                resolved_url = result[0]["url"]
+            elif isinstance(result, dict) and result.get("url"):
+                resolved_url = result.get("url")
+
+            if resolved_url:
+                app.logger.info(f"Vavoo link resolved and cached: {resolved_url}")
+                self.resolved_link_cache[link] = resolved_url
+                return resolved_url
+            
+            app.logger.warning(f"Vavoo resolution response did not contain a URL. Response: {result}")
             return None
         except Exception as e:
-            app.logger.error(f"FATAL EXCEPTION while fetching Vavoo signature: {e}")
+            app.logger.error(f"FATAL EXCEPTION during Vavoo resolution: {e}")
             return None
 
     def resolve_vavoo_link(self, link, verbose=False):
@@ -2675,59 +2762,66 @@ if __name__ == '__main__':
 
 
 
-# SİLDİĞİNİZ YERE BU GÜNCELLENMİŞ FONKSİYONU YAPIŞTIRIN
+# MEVCUT @app.route('/play/...') FONKSİYONUNU KOMPLE SİLİP BU NİHAİ VERSİYONU YAPIŞTIRIN
+
 @app.route('/play/<string:stream_id>.m3u8')
 def play_vavoo_stream(stream_id):
     """
-    https://sunucu-adresim.com/play/ID.m3u8 formatındaki isteği karşılar,
-    Vavoo linkini çözer, pre-buffer yapar ve linkleri proxy üzerinden geçecek şekilde yeniden yazar.
+    (Nihai Stabil Versiyon)
+    Vavoo linkini hızlıca çözer ve M3U8'i yeniden yazar.
+    Tüm video segmentleri (.ts) 'gevent' ile optimize edilmiş proxy üzerinden akar.
+    Bu yöntem hem yayınların açılmasını sağlar hem de 'ikiletme' sorununu çözer.
     """
-    try:
-        vavoo_url = f"https://vavoo.to/vavoo-iptv/play/{stream_id}"
-        app.logger.info(f"Yeni /play isteği alındı: {vavoo_url}")
+    vavoo_url = f"https://vavoo.to/vavoo-iptv/play/{stream_id}"
+    app.logger.info(f"[/play] Stabil istek başladı: {vavoo_url}")
 
+    try:
+        # 1. Vavoo linkini çöz (hızlı versiyon ile)
         resolved_url = vavoo_resolver.resolve_vavoo_link(vavoo_url, verbose=True)
         if not resolved_url:
-            app.logger.error(f"/play - Vavoo linki çözülemedi: {vavoo_url}")
-            return jsonify({"error": "Vavoo linki çözülemedi"}), 500
+            app.logger.error(f"[/play] Kritik Hata: Vavoo linki çözülemedi: {vavoo_url}")
+            return "Vavoo linki çözülemedi", 502
 
-        app.logger.info(f"/play - Vavoo çözümü: {resolved_url}")
+        app.logger.info(f"[/play] Vavoo linki başarıyla çözüldü: {resolved_url}")
 
+        # 2. Çözülmüş M3U8 dosyasını indir
         proxy_config = get_proxy_for_url(resolved_url)
         proxy_key = proxy_config['http'] if proxy_config else None
 
-        # Artırılmış timeout değeri
-        m3u_response = make_persistent_request(resolved_url, timeout=45, proxy_url=proxy_key)
+        m3u_response = make_persistent_request(resolved_url, timeout=20, proxy_url=proxy_key)
         m3u_response.raise_for_status()
         m3u8_content = m3u_response.text
         final_url = m3u_response.url
 
+        # 3. M3U8 içeriğini PROXY üzerinden çalışacak şekilde yeniden yaz
         parsed_url = urlparse(final_url)
         base_url = f"{parsed_url.scheme}://{parsed_url.netloc}{parsed_url.path.rsplit('/', 1)[0]}/"
 
         modified_m3u8 = []
         for line in m3u8_content.splitlines():
             line = line.strip()
-            if line.startswith("#EXT-X-KEY") and 'URI="' in line:
+            if line.startswith("#EXT-X-KEY"):
+                # Şifreleme anahtarını proxy'le
                 line = replace_key_uri(line, "")
+                modified_m3u8.append(line)
             elif line and not line.startswith("#"):
-                segment_url = urljoin(base_url, line)
-                line = f"/proxy/ts?url={quote(segment_url)}"
-            modified_m3u8.append(line)
+                # *** ÖNEMLİ DEĞİŞİKLİK ***
+                # .ts segmentlerini tekrar sunucu üzerinden proxy'liyoruz.
+                # 'gevent' worker sayesinde bu işlem artık tekleme yapmayacak.
+                segment_absolute_url = urljoin(base_url, line)
+                line = f"/proxy/ts?url={quote(segment_absolute_url)}"
+                modified_m3u8.append(line)
+            else:
+                modified_m3u8.append(line)
 
         rewritten_m3u8_content = "\n".join(modified_m3u8)
-
-        try:
-            if config_manager.load_config().get('PREBUFFER_ENABLED', False):
-                stream_id_hash = pre_buffer_manager.get_stream_id_from_url(resolved_url)
-                thread = Thread(target=pre_buffer_manager.pre_buffer_segments, args=(m3u8_content, final_url, {}, stream_id_hash), daemon=True)
-                thread.start()
-                app.logger.info(f"/play - Pre-buffer başlatıldı, stream_id: {stream_id_hash}")
-        except Exception as pb_error:
-            app.logger.error(f"/play - Pre-buffer başlatılamadı: {pb_error}")
+        app.logger.info(f"[/play] M3U8 başarıyla yeniden yazıldı. Segmentler proxy üzerinden akacak.")
 
         return Response(rewritten_m3u8_content, content_type="application/vnd.apple.mpegurl")
 
+    except requests.exceptions.Timeout:
+        app.logger.error(f"[/play] Kaynaktan zaman aşımı hatası: {vavoo_url}")
+        return "Kaynak sunucudan zaman aşımı (Timeout)", 504
     except Exception as e:
-        app.logger.error(f"/play genel hata: {e}\n{traceback.format_exc()}")
-        return jsonify({"error": str(e)}), 500
+        app.logger.error(f"[/play] Genel hata oluştu: {e}\n{traceback.format_exc()}")
+        return f"Sunucuda beklenmedik bir hata oluştu.", 500
