@@ -6,7 +6,7 @@ on:
     - cron: '0 */4 * * *'
   workflow_dispatch:
     # Manuel olarak çalıştırabilmek için
-    
+
 jobs:
   warm-up-the-cache:
     runs-on: ubuntu-latest
