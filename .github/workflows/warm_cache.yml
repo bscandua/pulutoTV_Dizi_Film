@@ -16,10 +16,10 @@ jobs:
       - name: Python 3.10'u kur
         uses: actions/setup-python@v5
         with:
-          python-version: '3.10'
+        python-version: '3.10'
       - name: 'requests' kütüphanesini kur
         run: pip install requests
       - name: Önbellek ısıtma scriptini çalıştır
         env:
-          MY_APP_URL: ${{ secrets.HF_APP_URL }}
+        MY_APP_URL: ${{ secrets.HF_APP_URL }}
         run: python warm_cache.py
